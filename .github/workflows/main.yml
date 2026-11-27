@@ -1,0 +1,30 @@
+# Pushes to main - which is what merging a pull request produces - run everything: unit tests, the
+# integration suite and the UI end-to-end flows on Android, plus the integration suite on iOS.
+name: Tests (main)
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: main-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Unit tests
+    uses: ./.github/workflows/_unit-tests.yml
+
+  # No package filter, so this is both the integration suite and the UI end-to-end flows.
+  android-tests:
+    name: Android instrumented tests
+    uses: ./.github/workflows/_android-instrumented-tests.yml
+
+  ios-tests:
+    name: iOS integration tests
+    uses: ./.github/workflows/_ios-tests.yml
+    secrets: inherit

@@ -1,0 +1,31 @@
+# Pushes to any branch except main: unit tests and the integration suite.
+#
+# The UI end-to-end flows are left to the main branch - they drive the whole app through the
+# emulator and are much slower, so they are not worth paying for on every push to a feature branch.
+name: Tests (branch push)
+
+on:
+  push:
+    branches-ignore:
+      - main
+    tags-ignore:
+      - '**'
+
+# A new push to the same branch makes the previous run redundant.
+concurrency:
+  group: branch-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Unit tests
+    uses: ./.github/workflows/_unit-tests.yml
+
+  integration-tests:
+    name: Integration tests
+    uses: ./.github/workflows/_android-instrumented-tests.yml
+    with:
+      test-packages: com.hieuwu.supabasestorageclient.integration

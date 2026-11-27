@@ -1,0 +1,87 @@
+# Reusable job: the integration suite on the iOS simulator.
+#
+# The link step runs unconditionally and is worth having on its own: the app's framework is static
+# and leaves Firebase to the Xcode app target, so the test binary has to link GoogleAppMeasurement
+# itself. That is easy to break and only a link catches it.
+#
+# Running the tests needs a reachable Supabase project. GitHub's macOS runners have no Docker, so a
+# local `supabase start` stack is not an option the way it is on Linux - the tests run only when
+# SUPABASE_TEST_URL and SUPABASE_TEST_KEY name a hosted throwaway project. Without them the job
+# links and says so rather than running tests that would silently skip themselves.
+name: iOS integration tests
+
+on:
+  workflow_call:
+    secrets:
+      SUPABASE_TEST_URL:
+        required: false
+      SUPABASE_TEST_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  ios-tests:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Link the test binaries for both iOS architectures
+        run: |
+          ./gradlew :composeApp:linkDebugTestIosSimulatorArm64 \
+                    :composeApp:linkDebugTestIosArm64
+
+      - name: Is a hosted test project configured?
+        id: project
+        env:
+          URL: ${{ secrets.SUPABASE_TEST_URL }}
+          KEY: ${{ secrets.SUPABASE_TEST_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "$URL" ] && [ -n "$KEY" ]; then
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+            echo "::notice::No hosted Supabase test project configured, so the iOS test binaries were only linked. Set the SUPABASE_TEST_URL and SUPABASE_TEST_KEY secrets to run the suite."
+          fi
+
+      - name: Run the integration suite on the simulator
+        if: ${{ steps.project.outputs.configured == 'true' }}
+        env:
+          SUPABASE_TEST_URL: ${{ secrets.SUPABASE_TEST_URL }}
+          SUPABASE_TEST_KEY: ${{ secrets.SUPABASE_TEST_KEY }}
+        run: ./gradlew :composeApp:iosSimulatorArm64Test
+
+      # Gradle records every Kotlin/Native test duration as 0.0, so its report cannot tell a real
+      # run from a skipped one. Running the binary directly prints the real per-test timings and
+      # the pass count, which is what makes this result worth trusting.
+      - name: Show the real test output
+        if: ${{ steps.project.outputs.configured == 'true' && !cancelled() }}
+        env:
+          SUPABASE_TEST_URL: ${{ secrets.SUPABASE_TEST_URL }}
+          SUPABASE_TEST_KEY: ${{ secrets.SUPABASE_TEST_KEY }}
+        run: |
+          set -euo pipefail
+          xcrun simctl boot "iPhone 16" || true
+          xcrun simctl bootstatus "iPhone 16" -b || true
+          xcrun simctl spawn booted \
+            composeApp/build/bin/iosSimulatorArm64/debugTest/test.kexe
+
+      - name: Upload test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-reports
+          path: composeApp/build/test-results/
+          if-no-files-found: ignore
