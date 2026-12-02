@@ -2,13 +2,15 @@
 #
 # Run the iOS integration suite on a simulator against a real Supabase project.
 #
+# The iOS UI flows live elsewhere: they are XCUITest, driving the real app bundle, and run through
+# scripts/run-ios-ui-tests.sh. Nothing here appears on the simulator's screen - these tests are a
+# bare Kotlin/Native binary.
+#
 #   scripts/run-ios-tests.sh [all|link|<pattern>]
 #
 #   all        the whole integration suite (the default)
 #   link       only link the test binaries for both iOS architectures, running nothing
 #   <pattern>  a class or test name, e.g. 'FileLifecycleIntegrationTest' or 'uploadsLists*'
-#
-# There is no UI end-to-end suite on iOS - those flows are Android-only (see README -> Testing).
 #
 # The suite runs by invoking the test binary directly rather than through
 # `./gradlew iosSimulatorArm64Test`. Gradle records every Kotlin/Native test duration as 0.0, so

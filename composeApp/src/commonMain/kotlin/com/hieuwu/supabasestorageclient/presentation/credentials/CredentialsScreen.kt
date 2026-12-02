@@ -1,5 +1,6 @@
 package com.hieuwu.supabasestorageclient.presentation.credentials
 
+import androidx.compose.ui.platform.testTag
 import com.hieuwu.supabasestorageclient.observability.analytics.AnalyticsScreens
 import com.hieuwu.supabasestorageclient.observability.analytics.TrackScreenView
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -71,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hieuwu.supabasestorageclient.presentation.components.shimmerLoadingAnimation
 import com.hieuwu.supabasestorageclient.presentation.credentials.components.CredentialItem
+import com.hieuwu.supabasestorageclient.presentation.testing.UiTestTags
 import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -501,7 +503,7 @@ private fun CredentialForm(
             onValueChange = { name = it },
             label = { Text("Project Name") },
             placeholder = { Text("e.g. My Awesome App") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag(UiTestTags.CREDENTIALS_NAME),
             singleLine = true
         )
         Spacer(modifier = Modifier.height(16.dp))
@@ -511,7 +513,7 @@ private fun CredentialForm(
             onValueChange = { url = it },
             label = { Text("Supabase URL") },
             placeholder = { Text("https://xxx.supabase.co") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag(UiTestTags.CREDENTIALS_URL),
             singleLine = true
         )
         Spacer(modifier = Modifier.height(16.dp))
@@ -521,7 +523,7 @@ private fun CredentialForm(
             onValueChange = { key = it },
             label = { Text("Service Role Key / Anon Key") },
             placeholder = { Text("Paste your key here") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag(UiTestTags.CREDENTIALS_KEY),
             visualTransformation = if (showKey) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
             trailingIcon = {
                 IconButton(onClick = { showKey = !showKey }) {

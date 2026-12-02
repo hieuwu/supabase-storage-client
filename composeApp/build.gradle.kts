@@ -19,6 +19,10 @@ plugins {
     alias(libs.plugins.spmForKmp)
 }
 
+// Shared source folder for the integration tests - see `composeApp/src/integrationTest`.
+val integrationTestSourceDir = "src/integrationTest/kotlin"
+
+
 kotlin {
     androidTarget {
         compilerOptions {
@@ -61,6 +65,34 @@ kotlin {
                     },
                 )
             }
+        }
+
+        // The app's own framework is static and leaves Firebase to be linked by the Xcode app
+        // target (see `exportedPackageSettings` above). A test binary has no Xcode target to do
+        // that for it, so without this the iOS test link fails on the `APM*` symbols that
+        // FirebaseAnalytics references but does not itself contain - they live in the
+        // GoogleAppMeasurement binary framework that SPM resolved alongside it.
+        val spmTriple = if (iosTarget.name == "iosSimulatorArm64") {
+            "arm64-apple-ios-simulator"
+        } else {
+            "arm64-apple-ios"
+        }
+        val spmProducts = layout.buildDirectory
+            .dir("spmKmpPlugin/firebaseKmp/scratch/$spmTriple/release")
+            .get().asFile
+        iosTarget.binaries.configureEach {
+            if (this !is org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable) return@configureEach
+            linkerOpts(
+                "-F", spmProducts.absolutePath,
+                "-framework", "GoogleAppMeasurement",
+                "-framework", "GoogleAppMeasurementIdentitySupport",
+                // GoogleAppMeasurement's own transitive system dependencies.
+                "-lsqlite3",
+                "-lz",
+                "-lc++",
+                "-framework", "StoreKit",
+                "-framework", "SystemConfiguration",
+            )
         }
     }
 
@@ -141,6 +173,29 @@ kotlin {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test) // Use the latest version
         }
+        // The integration tests live in one shared folder compiled into the Android and iOS test
+        // targets. The web and desktop targets are left out: they have no HTTP engine or SQLDelight
+        // driver wired up, so the same tests could not run there.
+        //
+        // On Android both suites are instrumented. The integration tests need a real android
+        // Context, which the Supabase Auth plugin uses to build its session store, and the UI
+        // end-to-end flows need a real activity to host the app's Compose UI.
+        androidInstrumentedTest {
+            kotlin.srcDir(integrationTestSourceDir)
+            dependencies {
+                implementation(libs.kotlin.testJunit)
+                implementation(libs.kotlinx.coroutines.test)
+                implementation(libs.androidx.testExt.junit)
+                implementation(libs.androidx.test.runner)
+                // Drives the app's real Compose UI in the end-to-end flows.
+                implementation(libs.androidx.compose.ui.test.junit4)
+            }
+        }
+        iosTest {
+            // Only the shared integration suite runs here. The iOS UI flows are XCUITest, driving
+            // the real app bundle from iosApp/iosAppUITests - see scripts/run-ios-ui-tests.sh.
+            kotlin.srcDir(integrationTestSourceDir)
+        }
         jvmMain.dependencies {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutinesSwing)
@@ -170,6 +225,7 @@ android {
         applicationId = "com.hieuwu.supabasestorageclient"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 13
         versionName = "1.2.2"
     }
@@ -197,6 +253,15 @@ android {
 
 dependencies {
     debugImplementation(libs.compose.uiTooling)
+}
+
+// Main code is compiled for Java 21, so the unit tests need a Java 21 runtime even when Gradle
+// itself is started on an older JDK.
+val testJavaLauncher = extensions.getByType<JavaToolchainService>().launcherFor {
+    languageVersion.set(JavaLanguageVersion.of(21))
+}
+tasks.withType<Test>().configureEach {
+    javaLauncher.set(testJavaLauncher)
 }
 
 compose.desktop {
@@ -228,12 +293,30 @@ if (localPropertiesFile.exists()) {
 val revenueCatApiKeyAndroid: String = localProperties.getProperty("revenuecat.api.key.android") ?: ""
 val revenueCatApiKeyIos: String = localProperties.getProperty("revenuecat.api.key.ios") ?: ""
 
+/**
+ * Supabase project the tests run against. Read from `local.properties` first so a developer can
+ * point the tests at their own project, then from the environment so the test scripts and CI can
+ * inject the local stack's values. When these are blank every test that needs a project skips
+ * itself instead of failing - see
+ * `composeApp/src/integrationTest/.../SupabaseTestProject.kt`.
+ *
+ * Kotlin/Native cannot read `local.properties` or the process environment at test time, so the
+ * values have to be baked in at build time to let the same tests run on iOS.
+ */
+fun supabaseTestProperty(propertyKey: String, envKey: String): String =
+    (localProperties.getProperty(propertyKey) ?: System.getenv(envKey) ?: "").trim()
+
+val supabaseTestUrl: String = supabaseTestProperty("supabase.test.url", "SUPABASE_TEST_URL")
+val supabaseTestKey: String = supabaseTestProperty("supabase.test.key", "SUPABASE_TEST_KEY")
+
 buildkonfig {
     packageName = "com.hieuwu.supabasestorageclient"
     objectName = "BuildKonfig"
 
     defaultConfigs {
         buildConfigField(FieldSpec.Type.STRING, "REVENUECAT_API_KEY", "")
+        buildConfigField(FieldSpec.Type.STRING, "SUPABASE_TEST_URL", supabaseTestUrl)
+        buildConfigField(FieldSpec.Type.STRING, "SUPABASE_TEST_KEY", supabaseTestKey)
     }
 
     targetConfigs {

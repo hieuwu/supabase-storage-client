@@ -1,5 +1,6 @@
 package com.hieuwu.supabasestorageclient.observability.analytics
 
+import co.touchlab.kermit.Logger
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSNumber
 import platform.Foundation.numberWithDouble
@@ -10,25 +11,44 @@ import platform.Foundation.numberWithLongLong
 // own Kotlin package named after the product.
 import FirebaseAnalytics.FIRAnalytics
 import FirebaseCore.FIRApp
+import FirebaseCore.FIROptions
 
 @OptIn(ExperimentalForeignApi::class)
 actual object AppAnalytics {
 
+    private val logger = Logger.withTag("AppAnalytics")
+
+    /** False while no usable `FIRApp` exists; every call below then does nothing. */
+    private var isConfigured: Boolean = false
+
     /**
-     * Configures the default `FIRApp` if the host app has not done so already.
-     * Requires `GoogleService-Info.plist` to be bundled with the iOS app target.
+     * Configures the default `FIRApp` if the host app has not done so already, and only if the
+     * bundled `GoogleService-Info.plist` carries a usable key - see [AppCrashlytics.initialize]
+     * for why this is checked rather than caught.
      */
     actual fun initialize() {
-        if (FIRApp.defaultApp() == null) {
-            FIRApp.configure()
+        if (FIRApp.defaultApp() != null) {
+            isConfigured = true
+            return
         }
+        val apiKey = FIROptions.defaultOptions()?.APIKey
+        if (apiKey == null || apiKey.length != FIREBASE_API_KEY_LENGTH ||
+            !apiKey.startsWith(FIREBASE_API_KEY_PREFIX)
+        ) {
+            logger.w { "Firebase is not configured for this build - analytics are off." }
+            return
+        }
+        FIRApp.configure()
+        isConfigured = true
     }
 
     actual fun setEnabled(enabled: Boolean) {
+        if (!isConfigured) return
         FIRAnalytics.setAnalyticsCollectionEnabled(enabled)
     }
 
     actual fun logEvent(name: String, params: Map<String, Any?>) {
+        if (!isConfigured) return
         val normalized = normalizeAnalyticsParams(params)
         val parameters: Map<Any?, Any> = normalized.mapValues { (_, value) ->
             when (value) {
@@ -41,10 +61,15 @@ actual object AppAnalytics {
     }
 
     actual fun setUserId(userId: String?) {
+        if (!isConfigured) return
         FIRAnalytics.setUserID(userId)
     }
 
     actual fun setUserProperty(name: String, value: String?) {
+        if (!isConfigured) return
         FIRAnalytics.setUserPropertyString(value, forName = name)
     }
+
+    private const val FIREBASE_API_KEY_LENGTH = 39
+    private const val FIREBASE_API_KEY_PREFIX = "AIza"
 }

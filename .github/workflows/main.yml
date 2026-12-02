@@ -1,5 +1,8 @@
 # Pushes to main - which is what merging a pull request produces - run everything: unit tests, the
 # integration suite and the UI end-to-end flows on Android, plus the integration suite on iOS.
+#
+# This is the only push trigger that runs tests. A feature-branch push gets a build check instead,
+# in branch-push.yml. The iOS XCUITest flows are manual only, in ios-ui-tests.yml.
 name: Tests (main)
 
 on:

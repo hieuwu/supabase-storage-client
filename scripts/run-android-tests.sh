@@ -94,6 +94,23 @@ boot_emulator() {
   adb wait-for-device
 }
 
+# A freshly booted emulator keeps working long after the launcher appears - on a software-rendered
+# AVD the guest load average sits above 35 for several minutes. Instrumenting that early makes even
+# system apps ANR and the test process is killed before a single test runs ("Process crashed"), or
+# the UI flows time out waiting for views that are merely slow. Wait for the guest to go quiet.
+wait_until_settled() {
+  local deadline=$(( SECONDS + 600 )) load
+  while (( SECONDS < deadline )); do
+    load="$(adb shell cat /proc/loadavg 2>/dev/null | tr -d '\r' | awk '{print $1}')"
+    [[ -z "$load" ]] && break
+    if awk -v l="$load" 'BEGIN { exit !(l < 4.0) }'; then
+      return
+    fi
+    note "Waiting for the device to settle (load $load)..."
+    sleep 10
+  done
+}
+
 # `sys.boot_completed` goes to 1 while the device may still be in Direct Boot, where the credential
 # encrypted storage the app keeps its credentials in is not yet readable. The real launcher taking
 # over is the signal that the user is unlocked.
@@ -104,9 +121,14 @@ wait_until_unlocked() {
     if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
       resumed="$(adb shell dumpsys activity activities 2>/dev/null | grep -o 'ResumedActivity: ActivityRecord{[^}]*' | head -1 || true)"
       if [[ -n "$resumed" && "$resumed" != *FallbackHome* ]]; then
-        adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
-        note "Device ready."
-        return
+        # The launcher being up is not enough: the package manager can still be unavailable, and
+        # installing the test APK then fails with "Can't find service: package".
+        if adb shell cmd package list packages >/dev/null 2>&1; then
+          adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+          wait_until_settled
+          note "Device ready."
+          return
+        fi
       fi
     fi
     sleep 3
