@@ -1,5 +1,6 @@
 package com.hieuwu.supabasestorageclient.observability.crashlytics
 
+import co.touchlab.kermit.Logger
 import kotlin.experimental.ExperimentalNativeApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSNumber
@@ -13,6 +14,7 @@ import platform.Foundation.numberWithLongLong
 // (see composeApp/build.gradle.kts -> swiftPackageConfig); each exported SPM product gets its
 // own Kotlin package named after the product.
 import FirebaseCore.FIRApp
+import FirebaseCore.FIROptions
 import FirebaseCrashlytics.FIRCrashlytics
 import FirebaseCrashlytics.FIRExceptionModel
 import FirebaseCrashlytics.FIRStackFrame
@@ -20,25 +22,57 @@ import FirebaseCrashlytics.FIRStackFrame
 @OptIn(ExperimentalForeignApi::class)
 actual object AppCrashlytics {
 
+    private val logger = Logger.withTag("AppCrashlytics")
+
+    /**
+     * Whether a usable `FIRApp` exists. Every call below is a no-op while this is false: reaching
+     * into `FIRCrashlytics` without a configured `FIRApp` aborts the process the same way
+     * `FIRApp.configure()` does.
+     */
+    private var isConfigured: Boolean = false
+
     private val crashlytics: FIRCrashlytics
         get() = FIRCrashlytics.crashlytics()
 
     /**
-     * Configures the default `FIRApp` if the host app has not done so already.
-     * Requires `GoogleService-Info.plist` to be bundled with the iOS app target.
+     * Configures the default `FIRApp` if the host app has not done so already, and only if the
+     * bundled `GoogleService-Info.plist` actually carries a usable key.
+     *
+     * The validation is not belt-and-braces: `FIRApp.configure()` raises an **ObjC** exception for
+     * a bad config, and Kotlin/Native cannot catch those - `runCatching` does not help, the process
+     * aborts in `+[FIRInstallations validateAPIKey:]` before any UI exists. Debug builds ship a
+     * placeholder plist so the repo needs no secrets to clone and run, so the config has to be
+     * checked up front instead. Firebase itself requires an API key of exactly 39 characters.
      */
     actual fun initialize() {
-        if (FIRApp.defaultApp() == null) {
-            FIRApp.configure()
+        if (FIRApp.defaultApp() != null) {
+            isConfigured = true
+            return
         }
+        val apiKey = FIROptions.defaultOptions()?.APIKey
+        if (apiKey == null || !isUsableApiKey(apiKey)) {
+            logger.w {
+                "Firebase is not configured for this build - crash reporting and analytics are " +
+                    "off. Bundle a real GoogleService-Info.plist to turn them on."
+            }
+            return
+        }
+        FIRApp.configure()
+        isConfigured = true
     }
 
+    /** Matches what `+[FIRInstallations validateAPIKey:]` accepts, so we never let it throw. */
+    private fun isUsableApiKey(apiKey: String): Boolean =
+        apiKey.length == FIREBASE_API_KEY_LENGTH && apiKey.startsWith(FIREBASE_API_KEY_PREFIX)
+
     actual fun log(message: String) {
+        if (!isConfigured) return
         crashlytics.log(message)
     }
 
     @OptIn(ExperimentalNativeApi::class)
     actual fun recordException(throwable: Throwable) {
+        if (!isConfigured) return
         val model = FIRExceptionModel.exceptionModelWithName(
             name = throwable::class.qualifiedName ?: "KotlinException",
             reason = buildReason(throwable),
@@ -50,32 +84,42 @@ actual object AppCrashlytics {
     }
 
     actual fun setUserId(userId: String?) {
+        if (!isConfigured) return
         crashlytics.setUserID(userId ?: "")
     }
 
     actual fun setCustomKey(key: String, value: String) {
+        if (!isConfigured) return
         crashlytics.setCustomValue(value, forKey = key)
     }
 
     actual fun setCustomKey(key: String, value: Boolean) {
+        if (!isConfigured) return
         crashlytics.setCustomValue(NSNumber.numberWithBool(value), forKey = key)
     }
 
     actual fun setCustomKey(key: String, value: Int) {
+        if (!isConfigured) return
         crashlytics.setCustomValue(NSNumber.numberWithInt(value), forKey = key)
     }
 
     actual fun setCustomKey(key: String, value: Long) {
+        if (!isConfigured) return
         crashlytics.setCustomValue(NSNumber.numberWithLongLong(value), forKey = key)
     }
 
     actual fun setCustomKey(key: String, value: Float) {
+        if (!isConfigured) return
         crashlytics.setCustomValue(NSNumber.numberWithFloat(value), forKey = key)
     }
 
     actual fun setCustomKey(key: String, value: Double) {
+        if (!isConfigured) return
         crashlytics.setCustomValue(NSNumber.numberWithDouble(value), forKey = key)
     }
+
+    private const val FIREBASE_API_KEY_LENGTH = 39
+    private const val FIREBASE_API_KEY_PREFIX = "AIza"
 
     /** Crashlytics only shows one reason line, so the cause chain is flattened into it. */
     private fun buildReason(throwable: Throwable): String = buildString {

@@ -1,0 +1,39 @@
+# Reusable job: the plain unit tests, which need neither a device nor a Supabase project.
+#
+# Deliberately `:composeApp:testDebugUnitTest` rather than `check` or `allTests`: those would pull
+# in the JVM/desktop and web targets, and the JVM target does not currently compile (RevenueCat is
+# excluded from the JVM configurations and jvmMain has no DatabaseDriverFactory actual).
+name: Unit tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests
+        run: ./gradlew :composeApp:testDebugUnitTest
+
+      - name: Upload test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: composeApp/build/reports/tests/
+          if-no-files-found: ignore

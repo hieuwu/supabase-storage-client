@@ -12,3 +12,16 @@
 # Android key starts with `goog_`, iOS key starts with `appl_`.
 revenuecat.api.key.android=
 revenuecat.api.key.ios=
+
+# OPTIONAL. The tests do not need these.
+#
+# `scripts/run-android-tests.sh` and `scripts/run-ios-tests.sh` start this repo's own local
+# Supabase stack and pass its URL and service role key to the build for you, so leave these
+# blank unless you want the tests pointed somewhere else.
+#
+# Set them to run against a different project - a hosted throwaway, say. Values here take
+# precedence over everything else, including the local stack, so an out-of-date value is the
+# first thing to check if the tests talk to the wrong place. Use a THROWAWAY project: the
+# tests create and delete their own buckets, and managing buckets needs a service role key.
+supabase.test.url=
+supabase.test.key=
