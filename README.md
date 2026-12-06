@@ -40,6 +40,7 @@ Compose Multiplatform codebase.
 - [Architecture](#architecture)
 - [Project structure](#project-structure)
 - [Getting started](#getting-started)
+- [Testing](#testing) → [SETUP.md](SETUP.md)
 - [In-app purchases (RevenueCat)](#in-app-purchases-revenuecat)
 - [Security model](#security-model)
 - [Platform support](#platform-support)
@@ -311,6 +312,23 @@ Both are found in your Supabase dashboard under **Project Settings → API**.
 
 ```bash
 ./gradlew allTests
+```
+
+---
+
+## Testing
+
+Three suites run against a **real Supabase project** - a shared integration suite on the data
+layer, Compose UI flows on an Android emulator, and XCUITest flows driving the real app bundle on
+an iOS simulator. None of them mock the network.
+
+**See [SETUP.md](SETUP.md)** for what to install, how to run each suite, and the platform
+differences worth knowing before you write a flow.
+
+```bash
+scripts/run-android-tests.sh     # unit + integration + Android UI flows
+scripts/run-ios-tests.sh         # the shared integration suite on an iOS simulator
+scripts/run-ios-ui-tests.sh      # XCUITest: the real app, driven on a simulator
 ```
 
 ---

@@ -1,0 +1,80 @@
+# Pushes to any branch except main: compile both platforms, run nothing.
+#
+# A feature branch gets a build check only. The suites are slow - the Android ones need an emulator,
+# and the iOS UI flows need a simulator per flow - so they are left to `main.yml`, which runs on the
+# push that merging a PR produces, and to the manual `ios-ui-tests.yml`.
+name: Build (branch push)
+
+on:
+  push:
+    branches-ignore:
+      - main
+    tags-ignore:
+      - '**'
+
+# A new push to the same branch makes the previous run redundant.
+concurrency:
+  group: branch-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Compiles commonMain and androidMain and packages the app, so a broken shared source set or
+      # a missing Android resource fails here. The test sources are compiled separately below,
+      # because assembleDebug does not look at them.
+      - name: Assemble the debug APK
+        run: ./gradlew :composeApp:assembleDebug
+
+      # Without this a flow or integration test that no longer compiles would sail through, since
+      # nothing on this workflow runs them.
+      - name: Compile the test sources
+        run: |
+          ./gradlew :composeApp:compileDebugUnitTestKotlinAndroid \
+                    :composeApp:compileDebugAndroidTestKotlinAndroid
+
+  ios:
+    name: iOS
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Links the shared framework for both architectures the app ships. This is also the step that
+      # exercises the Firebase SPM wiring, which is easy to break and only a link catches.
+      - name: Link the shared framework for both iOS architectures
+        run: |
+          ./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64 \
+                    :composeApp:linkDebugFrameworkIosArm64
+
+      # Same reasoning as on Android: keep the iOS test sources compiling even though nothing here
+      # runs them. Linking the test binary also covers the explicit GoogleAppMeasurement link that
+      # the test binary needs and the app framework does not.
+      - name: Link the test binary
+        run: ./gradlew :composeApp:linkDebugTestIosSimulatorArm64
