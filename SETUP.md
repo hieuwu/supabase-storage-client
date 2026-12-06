@@ -19,6 +19,187 @@ The integration suite follows the layout of
 [supabase-kt's own integration tests](https://github.com/supabase-community/supabase-kt): real calls
 to a real project, with the project supplied from outside the source tree.
 
+### How a run fits together
+
+Every suite talks to a real Supabase stack. Locally that stack is this repository's own, started
+with the Supabase CLI in Docker, so a clone needs no project of its own and no secrets.
+
+```mermaid
+graph TB
+    subgraph host["Your machine"]
+        scripts["scripts/run-*.sh"]
+        gradle["Gradle / xcodebuild"]
+        subgraph docker["Docker (Colima or Docker Desktop)"]
+            kong["Kong gateway<br/>port 54421"]
+            storage["storage-api"]
+            auth["auth"]
+            rest["postgrest"]
+            pg[("Postgres<br/>port 54422")]
+            kong --> storage
+            kong --> auth
+            kong --> rest
+            storage --> pg
+            auth --> pg
+            rest --> pg
+        end
+        subgraph emu["Android emulator"]
+            apk["app + test APK"]
+        end
+        subgraph sim["iOS simulator"]
+            kexe["test.kexe"]
+            appios["Supabuckt.app"]
+        end
+    end
+
+    scripts --> gradle
+    scripts -.->|supabase start and status| docker
+    gradle --> apk
+    gradle --> kexe
+    gradle --> appios
+    apk -->|10.0.2.2 port 54421| kong
+    kexe -->|127.0.0.1 port 54421| kong
+    appios -->|127.0.0.1 port 54421| kong
+```
+
+The emulator is its own machine, so a loopback address in the config would mean the emulator itself.
+`resolveTestUrl` rewrites `127.0.0.1` and `localhost` to `10.0.2.2`, the emulator's alias for the
+host. An iOS simulator shares the host's network, so the URL is used as-is.
+
+#### Finding a project, before any test runs
+
+Shared by all three scripts, in `scripts/lib/test-project.sh`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Dev as You or CI
+    participant Script as Test script
+    participant Lib as resolve_project
+    participant CLI as Supabase CLI
+    participant Docker
+    participant Kong as Kong gateway
+
+    Dev->>Script: run a suite
+    Script->>Lib: where is the test project?
+    Lib->>Lib: supabase.test.url in local.properties?
+    Lib->>Lib: SUPABASE_TEST_URL in the environment?
+    alt neither is set
+        Lib->>CLI: supabase start, minus studio, realtime, imgproxy and the rest
+        CLI->>Docker: bring up postgres, storage-api, kong, auth, postgrest
+        Docker-->>CLI: healthy
+        Lib->>CLI: supabase status -o env
+        CLI-->>Lib: API_URL and SERVICE_ROLE_KEY
+    end
+    Lib->>Kong: curl /storage/v1/bucket
+    Kong-->>Lib: 200
+    Note over Lib: anything but 200 is fatal. An unconfigured suite<br/>skips itself, so a silent pass would mean nothing.
+    Lib-->>Script: SUPABASE_TEST_URL and SUPABASE_TEST_KEY exported
+```
+
+#### Android: integration suite and UI flows
+
+One Gradle invocation runs both; they differ in what they drive, not in what they talk to.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Script as run-android-tests.sh
+    participant ADB as adb and the AVD
+    participant Gradle
+    participant Test as test APK
+    participant App as MainActivity
+    participant Kong as Kong gateway
+    participant PG as storage-api and Postgres
+
+    Script->>ADB: boot an AVD if none is connected
+    ADB-->>Script: sys.boot_completed is 1
+    Script->>ADB: wait for the launcher and the package manager
+    Script->>ADB: wait until the guest load average drops below 4
+    Note over Script,ADB: a freshly booted emulator sits above 35 for minutes.<br/>Instrumenting that early makes system apps ANR and the<br/>test process is killed before a single test runs.
+    Script->>Gradle: connectedDebugAndroidTest
+    Gradle->>Gradle: BuildKonfig bakes the URL and key into BuildKonfig
+    Gradle->>Test: install the app and test APKs
+    Test->>Test: resolveTestUrl rewrites loopback to 10.0.2.2
+
+    alt integration test
+        Test->>Kong: StorageRepositoryImpl through supabase-kt
+        Note over Test: real client, real SQLDelight cache in memory,<br/>credentials supplied by a fake repository. No UI.
+    else UI flow
+        Test->>App: ActivityScenario launch, FLAG_ACTIVITY_CLEAR_TASK
+        Test->>App: tap and type through the Compose semantics tree
+        App->>Kong: the app's own repository, unchanged
+    end
+
+    Kong->>PG: bucket and object operations
+    PG-->>Kong: rows and objects
+    Kong-->>Test: JSON
+    Test-->>Script: 12 tests, 7 integration and 5 UI flows
+```
+
+#### iOS: integration suite
+
+A bare Kotlin/Native binary, spawned as a process on the simulator. Nothing appears on screen.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Script as run-ios-tests.sh
+    participant Gradle
+    participant Sim as iPhone simulator
+    participant Kexe as test.kexe
+    participant Kong as Kong gateway
+
+    Script->>Gradle: linkDebugTestIosSimulatorArm64
+    Note over Gradle: the test binary links GoogleAppMeasurement itself.<br/>The app's framework is static and leaves Firebase to the<br/>Xcode target, which a test binary does not have.
+    Gradle-->>Script: test.kexe
+    Script->>Sim: reuse a booted simulator, or boot one
+    Script->>Sim: simctl spawn UDID test.kexe
+    Sim->>Kexe: run
+    Kexe->>Kong: the same shared integration tests, unchanged
+    Kong-->>Kexe: JSON
+    Kexe-->>Script: 8 tests, 7 integration and 1 shared commonTest
+```
+
+#### iOS: UI flows (XCUITest)
+
+The shipped app bundle, installed and driven on a simulator. You can watch this one.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Script as run-ios-ui-tests.sh
+    participant Xcode as xcodebuild
+    participant Sim as iPhone simulator
+    participant Runner as XCUITest runner
+    participant App as Supabuckt app
+    participant Kong as Kong gateway
+
+    Script->>Script: write TestProject.generated.swift with the URL and key
+    Note over Script: xcodebuild's TEST_RUNNER_ prefix injects nothing<br/>into a UI-test runner here, so every flow skipped.<br/>Generating a source file is deterministic instead.
+    Script->>Xcode: build-for-testing, once
+
+    loop one invocation per flow
+        Script->>Sim: simctl uninstall, then keychain reset
+        Note over Script,Sim: the keychain outlives the app, and it holds both the<br/>credentials and the onboarding flag. Uninstalling alone<br/>leaves the next flow already onboarded.
+        Script->>Xcode: test-without-building, only-testing one flow
+        Xcode->>Sim: install the runner and the app
+        Runner->>App: launch
+        App->>App: initCrashReporting validates the Firebase key first
+        Note over App: the committed Debug plist is a placeholder, and<br/>FIRApp.configure raises an ObjC exception that<br/>Kotlin/Native cannot catch. Checked, not caught.
+        Runner->>App: tap "Skip", then the onboarding_acknowledge tag
+        Runner->>App: type into credentials_name, _url, _key
+        Runner->>App: lower the keyboard, then tap "Add"
+        App->>Kong: the app's own repository, through the real keychain
+        Kong-->>App: JSON
+        App-->>Runner: the bucket list is on screen
+    end
+    Script-->>Script: all flows passed, or the failures named
+```
+
+Unlabelled controls are addressed by test tag: Compose maps `Modifier.testTag` to Espresso's view
+tag on Android and to `accessibilityIdentifier` on iOS, so one string works from both suites. Visible
+text needs no tag.
+
 ### Setting up from a clean clone
 
 Nothing to configure. The test scripts start this repository's own Supabase stack and hand its URL
